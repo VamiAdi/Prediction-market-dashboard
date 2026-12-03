@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prediction market calibration dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--mut:#78716c;--card:#fff;--bd:#e7e5e4;--pm:#2563eb;--mf:#d97706}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#f5f5f4;--mut:#a8a29e;--card:#292524;--bd:#44403c;--pm:#60a5fa;--mf:#fbbf24}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 8px}
+.sub{color:var(--mut);margin:0 0 16px}.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.banner{background:#fef3c7;color:#78350f;border:1px solid #f59e0b;border-radius:8px;padding:8px 12px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}.pm{color:var(--pm);font-weight:600}.mf{color:var(--mf);font-weight:600}
+select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
+.wrap{overflow-x:auto}canvas{max-height:420px}a{color:inherit}.err{color:#b91c1c}.small{font-size:13px;color:var(--mut)}
+.big{font-size:22px;font-weight:650}
+</style>
+</head>
+<body><main>
+<h1>Prediction markets: are the probabilities right?</h1>
+<p class="sub">Calibration of Polymarket vs Manifold on resolved binary markets, plus live tracked probabilities. <span id="gen"></span></p>
+<div id="demo" class="banner" hidden><b>Demo data.</b> This page currently shows synthetic data from <code>pmcal.demo</code>, not real markets. Run the collectors to replace it.</div>
+
+<h2>Calibration of resolved markets</h2>
+<div class="row"><label>Forecast taken at <select id="hz"></select> of each market's lifetime</label></div>
+<div class="grid">
+  <div class="card"><canvas id="rel"></canvas><p class="small">Dots: mean forecast vs observed YES frequency per 10%-bin, with 95% Wilson intervals. On the diagonal = calibrated; below it = overconfident YES.</p></div>
+  <div class="card"><div id="band"></div><div class="wrap"><table id="metrics"></table></div><p class="small" id="diff"></p></div>
+</div>
+
+<h2>Live probabilities</h2>
+<div class="row"><label>Platform <select id="pf"><option value="">both</option><option>polymarket</option><option>manifold</option></select></label></div>
+<div class="card wrap"><table id="live"></table></div>
+
+<h2>Tracked time series</h2>
+<div class="row"><select id="ser"></select></div>
+<div class="card"><canvas id="ts"></canvas></div>
+
+<h2>Method</h2>
+<div class="card small">
+<p><b>Forecast definition.</b> For each resolved YES/NO market the forecast is the market price at a fixed fraction (25%, 50%, 90%) of its lifetime (creation to close). Using the final price would be meaningless because it converges to 0 or 1.</p>
+<p><b>Metrics.</b> Brier score (lower is better; 0.25 = always saying 50%), log loss, expected calibration error (ECE), and a calibration slope from the logistic regression y ~ a + b·logit(p): b&lt;1 means overconfident, b&gt;1 underconfident. The Polymarket - Manifold Brier difference uses a bootstrap CI.</p>
+<p><b>Caveats.</b> Manifold uses play money; Polymarket uses real money. Market populations differ (question types, liquidity), and resolved markets are a selected sample (high volume only), so differences are descriptive, not causal.</p>
+</div>
+</main>
+<script>
+const $=s=>document.querySelector(s), COL={polymarket:'#2563eb',manifold:'#d97706'};
+const pct=x=>x==null?'–':(100*x).toFixed(1)+'%', f3=x=>x==null?'–':x.toFixed(3);
+let S, relChart, tsChart;
+
+const ciPlugin={id:'ci',afterDatasetsDraw(c){const ctx=c.ctx;c.data.datasets.forEach((d,i)=>{if(!d.ci)return;
+  const m=c.getDatasetMeta(i);ctx.save();ctx.strokeStyle=d.borderColor;ctx.lineWidth=1.5;
+  m.data.forEach((pt,k)=>{const ci=d.ci[k];if(!ci)return;const y1=c.scales.y.getPixelForValue(ci[0]),y2=c.scales.y.getPixelForValue(ci[1]);
+  ctx.beginPath();ctx.moveTo(pt.x,y1);ctx.lineTo(pt.x,y2);ctx.moveTo(pt.x-4,y1);ctx.lineTo(pt.x+4,y1);ctx.moveTo(pt.x-4,y2);ctx.lineTo(pt.x+4,y2);ctx.stroke();});ctx.restore();});}};
+
+fetch('data/summary.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(init)
+ .catch(e=>document.querySelector('main').insertAdjacentHTML('afterbegin',`<p class="err">Could not load data/summary.json (${e}). Open this page through a web server, not file://.</p>`));
+
+function init(s){S=s;$('#gen').textContent='Updated '+s.generated.replace('T',' ').replace('+00:00',' UTC')+'.';
+  if(s.demo)$('#demo').hidden=false;
+  const hz=$('#hz');Object.keys(s.horizons).forEach(k=>hz.add(new Option(Math.round(k*100)+'%',k)));
+  if(s.horizons['0.5'])hz.value='0.5';hz.onchange=renderCal;renderCal();
+  $('#pf').onchange=renderLive;renderLive();
+  const sel=$('#ser');s.series.forEach((x,i)=>sel.add(new Option(`[${x.platform}] ${x.label}`.slice(0,110),i)));
+  sel.onchange=renderTs;renderTs();}
+
+function renderCal(){const h=S.horizons[$('#hz').value];if(!h){return}
+  const P=h.platforms,names=Object.keys(P);
+  const ds=[{label:'perfect calibration',data:[{x:0,y:0},{x:1,y:1}],borderColor:'#a8a29e',borderDash:[5,5],pointRadius:0,showLine:true}];
+  names.forEach(n=>{const r=P[n].reliability.filter(b=>b.n>0);
+    ds.push({label:n,data:r.map(b=>({x:b.mean_p,y:b.freq})),ci:r.map(b=>[b.ci_lo,b.ci_hi]),ns:r.map(b=>b.n),borderColor:COL[n],backgroundColor:COL[n],showLine:true,pointRadius:4})});
+  if(relChart)relChart.destroy();
+  relChart=new Chart($('#rel'),{type:'scatter',data:{datasets:ds},plugins:[ciPlugin],options:{aspectRatio:1,scales:{x:{min:0,max:1,title:{display:true,text:'Market probability'}},y:{min:0,max:1,title:{display:true,text:'Observed YES frequency'}}},
+    plugins:{tooltip:{callbacks:{label:c=>{const d=c.dataset;return d.ns?`${d.label}: p=${pct(c.parsed.x)}, freq=${pct(c.parsed.y)}, n=${d.ns[c.dataIndex]}`:d.label}}}}}});
+  $('#band').innerHTML=names.map(n=>{const b=P[n].band70;return `<p><span class="${n==='polymarket'?'pm':'mf'}">${n}</span>: markets priced 65–75% resolved YES <span class="big">${pct(b.freq)}</span> of the time <span class="small">(n=${b.n}, 95% CI ${pct(b.ci_lo)}–${pct(b.ci_hi)})</span></p>`}).join('');
+  $('#metrics').innerHTML='<tr><th>Platform</th><th class="n">n</th><th class="n">Base rate</th><th class="n">Brier</th><th class="n">Log loss</th><th class="n">ECE</th><th class="n">Slope ± se</th></tr>'+
+    names.map(n=>{const m=P[n];return `<tr><td class="${n==='polymarket'?'pm':'mf'}">${n}</td><td class="n">${m.n}</td><td class="n">${pct(m.base_rate)}</td><td class="n">${f3(m.brier)}</td><td class="n">${f3(m.log_loss)}</td><td class="n">${f3(m.ece)}</td><td class="n">${f3(m.slope)} ± ${f3(m.slope_se)}</td></tr>`}).join('');
+  const d=h.brier_diff_polymarket_minus_manifold;
+  $('#diff').textContent=d?`Brier(Polymarket) − Brier(Manifold) = ${f3(d.diff)}, bootstrap 95% CI [${f3(d.ci_lo)}, ${f3(d.ci_hi)}], p≈${d.p_value.toFixed(3)} (negative = Polymarket more accurate).`:'';}
+
+function renderLive(){const pf=$('#pf').value,rows=S.live.filter(r=>!pf||r.platform===pf).sort((a,b)=>b.volume-a.volume);
+  $('#live').innerHTML='<tr><th>Platform</th><th>Question</th><th class="n">P(YES)</th><th class="n">Volume</th><th>Tag</th></tr>'+
+  rows.map(r=>`<tr><td class="${r.platform==='polymarket'?'pm':'mf'}">${r.platform}</td><td>${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.question)}</a>`:esc(r.question)}</td><td class="n">${pct(r.prob)}</td><td class="n">${Math.round(r.volume).toLocaleString('en-US')}</td><td>${esc(r.tag||'')}</td></tr>`).join('')||'<tr><td>No snapshots yet - run <code>python -m pmcal.collect snapshot</code></td></tr>';}
+
+function renderTs(){const x=S.series[$('#ser').value];if(tsChart)tsChart.destroy();if(!x)return;
+  tsChart=new Chart($('#ts'),{type:'line',data:{labels:x.points.map(p=>p[0].slice(5,16).replace('T',' ')),datasets:[{label:x.label,data:x.points.map(p=>p[1]),borderColor:COL[x.platform],pointRadius:0,tension:.15}]},
+  options:{scales:{y:{min:0,max:1,title:{display:true,text:'P(YES)'}},x:{ticks:{maxTicksLimit:8}}},plugins:{legend:{display:false},title:{display:true,text:x.label}}}});}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+</script>
+</body></html>

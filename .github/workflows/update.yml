@@ -1,0 +1,37 @@
+name: update-data
+on:
+  schedule:
+    - cron: '17 * * * *'     # hourly probability snapshot
+    - cron: '41 3 * * 0'     # weekly rebuild of the resolved-market calibration dataset
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: API access check
+        continue-on-error: true
+        run: python check_access.py
+      - name: Snapshot live probabilities
+        run: python -m pmcal.collect snapshot
+      - name: Rebuild resolved dataset (weekly / manual)
+        if: github.event.schedule == '41 3 * * 0' || github.event_name == 'workflow_dispatch'
+        run: python -m pmcal.collect resolved
+      - name: Build dashboard data
+        run: python -m pmcal.analysis --data-dir data --out docs/data
+      - name: Commit
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data docs/data
+          git diff --cached --quiet || (git commit -m "data update $(date -u +%FT%TZ)" && git push)
