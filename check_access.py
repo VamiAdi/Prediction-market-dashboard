@@ -41,6 +41,9 @@ def need(*fields):
 
 
 # ---- Polymarket
+sm = probe("manifold /v0/search-markets (open, BINARY)", True, f"{api.MANI}/search-markets",
+           {"term": "", "filter": "open", "sort": "24-hour-vol", "contractType": "BINARY", "limit": 3},
+           need("id", "probability", "volume"))
 ev = probe("polymarket gamma  /events (active)", True, f"{api.GAMMA}/events",
            {"active": "true", "closed": "false", "limit": 3}, need("title", "markets"))
 cl = probe("polymarket gamma  /markets (closed)", True, f"{api.GAMMA}/markets",
@@ -72,9 +75,10 @@ probe("manifold /v0/search-markets (open, BINARY)", True, f"{api.MANI}/search-ma
       need("id", "probability", "volume"))
 probe("manifold /v0/search-markets (resolved)", False, f"{api.MANI}/search-markets",
       {"term": "", "filter": "resolved", "contractType": "BINARY", "limit": 3}, need("resolution"))
-if isinstance(mk, list) and mk:
+if isinstance(sm, list) and sm:
     probe("manifold /v0/bets (probAfter history)", True, f"{api.MANI}/bets",
-          {"contractId": mk[0]["id"], "limit": 5}, need("createdTime", "probAfter"))
+          {"contractId": sm[0]["id"], "limit": 5},
+          lambda d: (False, "empty bet list") if not d else need("createdTime", "probAfter")(d))
 
 # ---- summary
 bad = [r for r in results if r["required"] and not r["ok"]]
