@@ -96,12 +96,34 @@ def pm_search(q, limit=10):
     return _pm_rows_from_events(d.get("events", []), tag=q)
 
 
-def pm_resolved(max_n=1500, min_volume=1000, page=500, max_pages=40):
-    """Resolved Yes/No markets, highest volume first."""
+def _pm_vol(m):
+    return _fnum(m.get("volumeNum") or m.get("volume"))
+
+
+def _pm_order_field():
+    """Find a Gamma `order` value that really sorts closed markets by volume, descending."""
+    for field in ("volumeNum", "volume_num", "volume"):
+        try:
+            b = get(f"{GAMMA}/markets", {"closed": "true", "order": field,
+                                          "ascending": "false", "limit": 20})
+        except requests.RequestException:
+            continue
+        v = [_pm_vol(m) for m in b]
+        if len(v) >= 5 and v == sorted(v, reverse=True) and v[0] > 100_000:
+            return field
+    return None
+
+
+def pm_resolved(max_n=1500, min_volume=1000, page=100, max_pages=80):
+    """Resolved Yes/No markets, highest volume first (page size is capped at 100 by the API)."""
+    field = _pm_order_field()
+    print(f"polymarket order field: {field}")
     rows, offset = [], 0
     for _ in range(max_pages):
-        batch = get(f"{GAMMA}/markets", {"closed": "true", "order": "volume",
-                                          "ascending": "false", "limit": page, "offset": offset})
+        params = {"closed": "true", "limit": page, "offset": offset}
+        if field:
+            params.update(order=field, ascending="false")
+        batch = get(f"{GAMMA}/markets", params)
         if not batch:
             break
         for m in batch:
@@ -118,7 +140,7 @@ def pm_resolved(max_n=1500, min_volume=1000, page=500, max_pages=40):
                 y = 0
             else:
                 continue  # 50/50 or cancelled
-            vol = _fnum(m.get("volumeNum") or m.get("volume"))
+            vol = _pm_vol(m)
             if vol < min_volume:
                 continue
             start = to_ts(m.get("startDate") or m.get("createdAt"))
@@ -128,11 +150,11 @@ def pm_resolved(max_n=1500, min_volume=1000, page=500, max_pages=40):
             rows.append(dict(platform="polymarket", id=str(m.get("conditionId") or m.get("id")),
                              question=m.get("question"), y=y, volume=vol, start=start,
                              end=end, token=str(tok[0])))
-        if _fnum(batch[-1].get("volumeNum") or batch[-1].get("volume")) < min_volume:
-            break
-        offset += page
+        offset += len(batch)
         if len(rows) >= max_n:
             break
+        if field and _pm_vol(batch[-1]) < min_volume:
+            break  # sorted by volume: nothing bigger follows
     return rows[:max_n]
 
 
