@@ -21,7 +21,7 @@ FRACS = (0.25, 0.5, 0.9)  # forecast taken at this fraction of the market's life
 
 def load_config(path="config.json"):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except FileNotFoundError:
         return {"top_n": 100, "keywords": [], "keep_days": 21}

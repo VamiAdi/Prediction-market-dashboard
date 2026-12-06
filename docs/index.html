@@ -15,7 +15,9 @@ main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}h1{font-size:22px;mar
 .banner{background:#fef3c7;color:#78350f;border:1px solid #f59e0b;border-radius:8px;padding:8px 12px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd)}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}.pm{color:var(--pm);font-weight:600}.mf{color:var(--mf);font-weight:600}
-select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
+select,input[type=search]{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
+input[type=search]{min-width:260px}
+#ser{width:100%;margin-bottom:12px}
 .wrap{overflow-x:auto}canvas{max-height:420px}a{color:inherit}.err{color:#b91c1c}.small{font-size:13px;color:var(--mut)}
 .big{font-size:22px;font-weight:650}
 </style>
@@ -37,7 +39,8 @@ select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--bd)
 <div class="card wrap"><table id="live"></table></div>
 
 <h2>Tracked time series</h2>
-<div class="row"><select id="ser"></select></div>
+<div class="row"><input id="serq" type="search" placeholder="Search markets…"><span class="small" id="sercount"></span></div>
+<select id="ser" size="8"></select>
 <div class="card"><canvas id="ts"></canvas></div>
 
 <h2>Method</h2>
@@ -65,8 +68,13 @@ function init(s){S=s;$('#gen').textContent='Updated '+s.generated.replace('T',' 
   const hz=$('#hz');Object.keys(s.horizons).forEach(k=>hz.add(new Option(Math.round(k*100)+'%',k)));
   if(s.horizons['0.5'])hz.value='0.5';hz.onchange=renderCal;renderCal();
   $('#pf').onchange=renderLive;renderLive();
-  const sel=$('#ser');s.series.forEach((x,i)=>sel.add(new Option(`[${x.platform}] ${x.label}`.slice(0,110),i)));
-  sel.onchange=renderTs;renderTs();}
+  $('#serq').oninput=fillSeries;$('#ser').onchange=renderTs;fillSeries();}
+
+function fillSeries(){const q=$('#serq').value.toLowerCase(),sel=$('#ser'),cur=sel.value;sel.innerHTML='';let n=0;
+  S.series.forEach((x,i)=>{if(q&&!x.label.toLowerCase().includes(q))return;sel.add(new Option(`[${x.platform}] ${x.label}`,i));n++});
+  $('#sercount').textContent=n+' / '+S.series.length+' markets';
+  if([...sel.options].some(o=>o.value===cur))sel.value=cur;else if(n)sel.selectedIndex=0;
+  renderTs();}
 
 function renderCal(){const h=S.horizons[$('#hz').value];if(!h){return}
   const P=h.platforms,names=Object.keys(P);
@@ -87,8 +95,8 @@ function renderLive(){const pf=$('#pf').value,rows=S.live.filter(r=>!pf||r.platf
   rows.map(r=>`<tr><td class="${r.platform==='polymarket'?'pm':'mf'}">${r.platform}</td><td>${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.question)}</a>`:esc(r.question)}</td><td class="n">${pct(r.prob)}</td><td class="n">${Math.round(r.volume).toLocaleString('en-US')}</td><td>${esc(r.tag||'')}</td></tr>`).join('')||'<tr><td>No snapshots yet - run <code>python -m pmcal.collect snapshot</code></td></tr>';}
 
 function renderTs(){const x=S.series[$('#ser').value];if(tsChart)tsChart.destroy();if(!x)return;
-  tsChart=new Chart($('#ts'),{type:'line',data:{labels:x.points.map(p=>p[0].slice(5,16).replace('T',' ')),datasets:[{label:x.label,data:x.points.map(p=>p[1]),borderColor:COL[x.platform],pointRadius:0,tension:.15}]},
-  options:{scales:{y:{min:0,max:1,title:{display:true,text:'P(YES)'}},x:{ticks:{maxTicksLimit:8}}},plugins:{legend:{display:false},title:{display:true,text:x.label}}}});}
+  tsChart=new Chart($('#ts'),{type:'line',data:{labels:x.points.map(p=>p[0].slice(5,16).replace('T',' ')),datasets:[{label:'P(YES)',data:x.points.map(p=>p[1]),borderColor:COL[x.platform],pointRadius:0,pointHoverRadius:5,pointHitRadius:30,tension:.15}]},
+  options:{interaction:{mode:'index',intersect:false},scales:{y:{min:0,max:1,title:{display:true,text:'P(YES)'}},x:{ticks:{maxTicksLimit:8}}},plugins:{legend:{display:false},title:{display:true,text:x.label},tooltip:{mode:'index',intersect:false,callbacks:{label:c=>'P(YES): '+(100*c.parsed.y).toFixed(1)+'%'}}}}});}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 </script>
 </body></html>

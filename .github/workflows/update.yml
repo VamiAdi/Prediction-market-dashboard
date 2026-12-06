@@ -1,8 +1,10 @@
 name: update-data
 on:
   schedule:
-    - cron: '17 * * * *'     # hourly probability snapshot
-    - cron: '41 3 * * 0'     # weekly rebuild of the resolved-market calibration dataset
+    - cron: '15 5 * * *'     # 06:15 Budapest (CET)
+    - cron: '15 13 * * *'    # 14:15 Budapest (CET)
+    - cron: '15 21 * * *'    # 22:15 Budapest (CET)
+    - cron: '30 2 * * 0'     # heti újraépítés a lezárt piacokról (vasárnap)
   workflow_dispatch:
 permissions:
   contents: write

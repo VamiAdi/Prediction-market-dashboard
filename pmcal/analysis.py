@@ -136,22 +136,25 @@ def _clean(o):
     return o
 
 
-def _live_and_series(snap, top=60, n_series=12):
+def _live_and_series(snap, top=60, max_points=120):
     if snap.empty:
         return [], []
     last_ts = snap["ts"].max()
     latest = snap[snap["ts"] == last_ts]
-    live = (latest.sort_values("volume", ascending=False).groupby("platform").head(top))
-    live = live[["platform", "question", "prob", "volume", "url", "tag"]].where(live.notna(), None)
-    counts = snap.groupby(["platform", "id"]).size()
-    ok = counts[counts >= 3].index
-    cand = latest.set_index(["platform", "id"]).loc[latest.set_index(["platform", "id"]).index.isin(ok)]
+    live = latest.sort_values("volume", ascending=False).groupby("platform").head(top)
+    live = live[["platform", "question", "prob", "volume", "url", "tag"]].astype(object).where(live.notna(), None)
+    groups = {k: g for k, g in snap.groupby(["platform", "id"])}
     series = []
-    for (pl, mid), r in cand.sort_values("volume", ascending=False).head(n_series).iterrows():
-        g = snap[(snap.platform == pl) & (snap.id == mid)].sort_values("ts")
-        step = max(1, len(g) // 300)
-        g = g.iloc[::step]
-        series.append(dict(platform=pl, label=str(r["question"]), points=[[t, float(p)] for t, p in zip(g.ts, g.prob)]))
+    for (pl, mid), r in latest.sort_values("volume", ascending=False).set_index(["platform", "id"]).iterrows():
+        g = groups.get((pl, mid))
+        if g is None or len(g) < 2:
+            continue
+        g = g.sort_values("ts")
+        step = max(1, math.ceil(len(g) / max_points))
+        idx = sorted(set(range(0, len(g), step)) | {len(g) - 1})
+        g = g.iloc[idx]
+        series.append(dict(platform=pl, label=str(r["question"]),
+                           points=[[t[:16], round(float(p), 4)] for t, p in zip(g["ts"], g["prob"])]))
     return live.to_dict("records"), series
 
 
@@ -170,7 +173,7 @@ def build(data_dir, out_dir, demo=False, bins=10):
         out["horizons"][f"{frac:g}"] = dict(platforms=plats, brier_diff_polymarket_minus_manifold=diff)
     out["live"], out["series"] = _live_and_series(snap)
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, "summary.json"), "w") as f:
+    with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(_clean(out), f, ensure_ascii=False)
     print(f"wrote {out_dir}/summary.json  horizons={list(out['horizons'])}  live={len(out['live'])}  series={len(out['series'])}")
 
