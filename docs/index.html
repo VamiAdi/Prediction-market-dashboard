@@ -71,7 +71,7 @@ function init(s){S=s;$('#gen').textContent='Updated '+s.generated.replace('T',' 
   $('#serq').oninput=fillSeries;$('#ser').onchange=renderTs;fillSeries();}
 
 function fillSeries(){const q=$('#serq').value.toLowerCase(),sel=$('#ser'),cur=sel.value;sel.innerHTML='';let n=0;
-  S.series.forEach((x,i)=>{if(q&&!x.label.toLowerCase().includes(q))return;sel.add(new Option(`[${x.platform}] ${x.label}`,i));n++});
+  S.series.forEach((x,i)=>{if(q&&!x.label.toLowerCase().includes(q))return;sel.add(new Option(`[${x.platform}] ${x.label}${x.active===false?' (inactive)':''}`,i));n++});
   $('#sercount').textContent=n+' / '+S.series.length+' markets';
   if([...sel.options].some(o=>o.value===cur))sel.value=cur;else if(n)sel.selectedIndex=0;
   renderTs();}

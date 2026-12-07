@@ -136,25 +136,26 @@ def _clean(o):
     return o
 
 
-def _live_and_series(snap, top=60, max_points=120):
+def _live_and_series(snap, top=60, max_points=120, min_snapshots=5):
     if snap.empty:
         return [], []
     last_ts = snap["ts"].max()
     latest = snap[snap["ts"] == last_ts]
     live = latest.sort_values("volume", ascending=False).groupby("platform").head(top)
     live = live[["platform", "question", "prob", "volume", "url", "tag"]].astype(object).where(live.notna(), None)
-    groups = {k: g for k, g in snap.groupby(["platform", "id"])}
     series = []
-    for (pl, mid), r in latest.sort_values("volume", ascending=False).set_index(["platform", "id"]).iterrows():
-        g = groups.get((pl, mid))
-        if g is None or len(g) < 2:
+    for (pl, mid), g in snap.groupby(["platform", "id"]):
+        if len(g) < min_snapshots:
             continue
         g = g.sort_values("ts")
+        last = g.iloc[-1]
         step = max(1, math.ceil(len(g) / max_points))
         idx = sorted(set(range(0, len(g), step)) | {len(g) - 1})
         g = g.iloc[idx]
-        series.append(dict(platform=pl, label=str(r["question"]),
+        series.append(dict(platform=pl, label=str(last["question"]), volume=float(last["volume"]),
+                           active=bool(last["ts"] == last_ts),
                            points=[[t[:16], round(float(p), 4)] for t, p in zip(g["ts"], g["prob"])]))
+    series.sort(key=lambda s: -s["volume"])
     return live.to_dict("records"), series
 
 
